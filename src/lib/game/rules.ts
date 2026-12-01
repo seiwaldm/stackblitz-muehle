@@ -1,4 +1,4 @@
-import { ADJACENCY, MILLS } from './board'
+import { ADJACENCY, MILLS } from './board.ts'
 import type { CellValue, Player } from './types'
 
 export function getMillsAt(board: CellValue[], point: number): number[] {

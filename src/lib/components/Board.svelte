@@ -9,6 +9,7 @@
     removableTargets: number[]
     millsForCurrent: Set<number>
     onPointClick: (point: number) => void
+    inputDisabled?: boolean
   }
 
   let {
@@ -17,6 +18,7 @@
     removableTargets,
     millsForCurrent,
     onPointClick,
+    inputDisabled = false,
   }: Props = $props()
 
   // Build the line segments that connect board points.
@@ -98,6 +100,7 @@
         {@const isMill = isPointInMill(point.id)}
         {@const isSelected = state.selectedPoint === point.id}
         {@const disabled =
+          inputDisabled ||
           state.winner !== null ||
           (state.phase === 'removing' && !removable) ||
           (state.mustRemove && !removable) ||

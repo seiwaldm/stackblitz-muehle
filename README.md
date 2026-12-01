@@ -45,3 +45,37 @@ If you have state that's important to retain within a component, consider creati
 import { writable } from 'svelte/store'
 export default writable(0)
 ```
+
+## Supabase multiplayer setup
+
+The app keeps local play available and adds online play with GitHub sign-in,
+invite games, quick matchmaking, server-validated moves, and live game updates.
+The browser can read only games a signed-in player belongs to; game creation,
+joining, and moves go through the `game-api` Edge Function.
+
+1. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_PUBLISHABLE_KEY`
+   to the project's publishable key from Supabase **Project Settings → API**.
+   The project URL is already filled in. Never put a secret or service-role key
+   in a `VITE_` variable.
+2. In GitHub, create an OAuth App. Set its authorization callback URL to
+   `https://ygporwtuqaighpvovond.supabase.co/auth/v1/callback`.
+3. In Supabase **Authentication → Sign In / Providers**, enable GitHub and enter
+   that OAuth App's client ID and secret. Add `http://localhost:5173/**` and
+   your deployed app URL to the Auth redirect URL allow list.
+4. Apply
+   [`supabase/migrations/20261130082336_mills_multiplayer_backend.sql`](./supabase/migrations/20261130082336_mills_multiplayer_backend.sql)
+   to the project using the Supabase SQL Editor.
+5. Deploy the Edge Function from the repository root with the Supabase CLI:
+
+   ```sh
+   npx supabase functions deploy game-api --remote=ygporwtuqaighpvovond
+   ```
+
+   The function uses Supabase's `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
+   `SUPABASE_SERVICE_ROLE_KEY` runtime secrets. The service-role key is only
+   used inside the Edge Function.
+6. Restart the Vite dev server and open **Online multiplayer**.
+
+Quick match joins the oldest waiting public game or puts the player in the
+queue. Invite games are private and joinable with their 8-character code.
+Database row-level security limits Realtime game updates to the two players.

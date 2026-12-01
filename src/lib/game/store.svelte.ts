@@ -1,46 +1,23 @@
-import { ADJACENCY, MILLS, PIECES_PER_PLAYER, TOTAL_POINTS } from "./board";
-import { formsNewMill, getRemovablePieces, hasValidMoves } from "./rules";
-import type { CellValue, GameState, Phase, Player, Winner } from "./types";
+import { ADJACENCY, MILLS, TOTAL_POINTS } from "./board";
+import { getRemovablePieces } from "./rules";
+import {
+  applyGameAction,
+  createInitialGameState,
+  GameRuleError,
+  toGameState,
+  type GameAction,
+  type PersistedGameState,
+} from "./engine";
+import type { GameState, Player } from "./types";
 
 const STORAGE_KEY = "muehle-game-state";
 
 function createInitialState(): GameState {
-  return {
-    board: new Array<CellValue>(TOTAL_POINTS).fill(null),
-    currentPlayer: "white",
-    phase: "placing",
-    piecesToPlace: { white: PIECES_PER_PLAYER, black: PIECES_PER_PLAYER },
-    piecesOnBoard: { white: 0, black: 0 },
-    selectedPoint: null,
-    mustRemove: false,
-    winner: null,
-    mills: new Set<number>(),
-  };
+  return toGameState(createInitialGameState());
 }
 
 function opponent(player: Player): Player {
   return player === "white" ? "black" : "white";
-}
-
-function computePhase(
-  piecesToPlace: { white: number; black: number },
-  piecesOnBoard: { white: number; black: number },
-  player: Player,
-): Phase {
-  if (piecesToPlace.white > 0 || piecesToPlace.black > 0) return "placing";
-  if (piecesOnBoard[player] <= 3) return "flying";
-  return "moving";
-}
-
-function updateMills(state: GameState): void {
-  const mills = new Set<number>();
-  MILLS.forEach((mill, i) => {
-    const first = state.board[mill[0]];
-    if (first && mill.every((p) => state.board[p] === first)) {
-      mills.add(i);
-    }
-  });
-  state.mills = mills;
 }
 
 function isPlayer(value: unknown): value is Player {
@@ -102,38 +79,19 @@ function loadSavedState(): GameState {
     }
 
     const validState = candidate as GameState;
-    const restored: GameState = {
+    const restored: PersistedGameState = {
       board: [...validState.board],
       currentPlayer: validState.currentPlayer,
       phase: validState.phase,
       piecesToPlace: { ...validState.piecesToPlace },
       piecesOnBoard: { ...validState.piecesOnBoard },
-      selectedPoint: validState.selectedPoint,
       mustRemove: validState.mustRemove,
       winner: validState.winner,
-      mills: new Set<number>(),
     };
-    updateMills(restored);
-    return restored;
+    return toGameState(restored, validState.selectedPoint);
   } catch {
     return createInitialState();
   }
-}
-
-function checkWinner(state: GameState): Winner {
-  const { piecesOnBoard, piecesToPlace } = state;
-
-  if (piecesToPlace.white > 0 || piecesToPlace.black > 0) return null;
-
-  if (piecesOnBoard.white < 3) return "black";
-  if (piecesOnBoard.black < 3) return "white";
-
-  const current = state.currentPlayer;
-  if (!hasValidMoves(state.board, current, piecesOnBoard[current])) {
-    return opponent(current);
-  }
-
-  return null;
 }
 
 export function createGameStore() {
@@ -149,6 +107,15 @@ export function createGameStore() {
 
   function reset(): void {
     state = createInitialState();
+  }
+
+  function dispatch(action: GameAction): void {
+    try {
+      state = toGameState(applyGameAction(toPersistedState(state), action));
+    } catch (error) {
+      if (error instanceof GameRuleError) return;
+      throw error;
+    }
   }
 
   function getCurrentMillsForPlayer(player: Player): Set<number> {
@@ -176,20 +143,7 @@ export function createGameStore() {
 
   function placePiece(point: number): void {
     if (state.board[point] !== null) return;
-
-    const player = state.currentPlayer;
-    state.board[point] = player;
-    state.piecesToPlace[player] -= 1;
-    state.piecesOnBoard[player] += 1;
-
-    updateMills(state);
-
-    if (formsNewMill(state.board, point, player)) {
-      state.mustRemove = true;
-      return;
-    }
-
-    endTurn();
+    dispatch({ type: "place", point });
   }
 
   function handleMovePhase(point: number): void {
@@ -218,23 +172,10 @@ export function createGameStore() {
   }
 
   function tryMove(from: number, to: number): void {
-    const player = state.currentPlayer;
     const isFlying = state.phase === "flying";
 
     if (!isFlying && !ADJACENCY[from].includes(to)) return;
-
-    state.board[from] = null;
-    state.board[to] = player;
-    state.selectedPoint = null;
-
-    updateMills(state);
-
-    if (formsNewMill(state.board, to, player)) {
-      state.mustRemove = true;
-      return;
-    }
-
-    endTurn();
+    dispatch({ type: "move", from, to });
   }
 
   function removePiece(point: number): void {
@@ -242,31 +183,7 @@ export function createGameStore() {
     const removable = getRemovablePieces(state.board, opp);
 
     if (!removable.includes(point)) return;
-
-    state.board[point] = null;
-    state.piecesOnBoard[opp] -= 1;
-    state.mustRemove = false;
-
-    updateMills(state);
-    endTurn();
-  }
-
-  function endTurn(): void {
-    state.currentPlayer = opponent(state.currentPlayer);
-    state.selectedPoint = null;
-
-    const winner = checkWinner(state);
-    if (winner) {
-      state.winner = winner;
-      state.phase = "gameover";
-      return;
-    }
-
-    state.phase = computePhase(
-      state.piecesToPlace,
-      state.piecesOnBoard,
-      state.currentPlayer,
-    );
+    dispatch({ type: "remove", point });
   }
 
   function getRemovableTargets(): number[] {
@@ -306,3 +223,15 @@ export function createGameStore() {
 }
 
 export type GameStore = ReturnType<typeof createGameStore>;
+
+function toPersistedState(state: GameState): PersistedGameState {
+  return {
+    board: state.board,
+    currentPlayer: state.currentPlayer,
+    phase: state.phase,
+    piecesToPlace: state.piecesToPlace,
+    piecesOnBoard: state.piecesOnBoard,
+    mustRemove: state.mustRemove,
+    winner: state.winner,
+  };
+}
